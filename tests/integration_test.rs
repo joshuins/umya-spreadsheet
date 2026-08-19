@@ -1218,3 +1218,30 @@ fn wb_with_shared_strings() {
     let path = std::path::Path::new("./tests/result_files/wb_with_shared_strings.xlsx");
     let _ = umya_spreadsheet::writer::xlsx::write(&book, path);
 }
+
+#[test]
+fn formula_with_empty_cached_value() {
+    // LibreOffice serializes a formula whose result is an empty string as
+    // `<c t="str"><f>..</f><v></v></c>`. The empty `<v>` produces no text event,
+    // so the reader must not carry the formula text over into the cell value.
+    let path = std::path::Path::new("./tests/test_files/libre_empty_formula_result.xlsx");
+    let book = umya_spreadsheet::reader::xlsx::read(path).unwrap();
+    let sheet = book.get_sheet_by_name("Sheet1").unwrap();
+
+    let a1 = sheet.get_cell("A1").unwrap();
+    assert_eq!(a1.get_formula(), "IFERROR(1/0,\"\")");
+    assert_eq!(a1.get_value(), "", "formula text leaked into the cached value");
+
+    // A formula that does have a cached value keeps it.
+    let b1 = sheet.get_cell("B1").unwrap();
+    assert_eq!(b1.get_formula(), "2*3");
+    assert_eq!(b1.get_value(), "6");
+
+    // The same must hold after a write/read round trip.
+    let out = std::path::Path::new("./tests/result_files/libre_empty_formula_result.xlsx");
+    umya_spreadsheet::writer::xlsx::write(&book, out).unwrap();
+    let book = umya_spreadsheet::reader::xlsx::read(out).unwrap();
+    let a1 = book.get_sheet_by_name("Sheet1").unwrap().get_cell("A1").unwrap();
+    assert_eq!(a1.get_formula(), "IFERROR(1/0,\"\")");
+    assert_eq!(a1.get_value(), "");
+}

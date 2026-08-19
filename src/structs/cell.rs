@@ -315,6 +315,12 @@ impl Cell {
                 Ok(Event::End(ref e)) => match e.name().into_inner() {
                     b"f" => {
                         self.set_formula(string_value.clone());
+                        // Reset the accumulator so the formula text cannot leak into the
+                        // cached value of the following <v>. An empty `<v></v>` — which is
+                        // how an empty-string formula result is serialized — produces no
+                        // Text event, leaving the formula text in `string_value` and
+                        // storing it as the cell's value.
+                        string_value.clear();
                     }
                     b"v" => {
                         if type_value == "str" {
