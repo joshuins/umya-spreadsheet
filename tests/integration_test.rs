@@ -1245,3 +1245,66 @@ fn formula_with_empty_cached_value() {
     assert_eq!(a1.get_formula(), "IFERROR(1/0,\"\")");
     assert_eq!(a1.get_value(), "");
 }
+
+#[test]
+fn formula_text_with_markup_characters_round_trips() {
+    let mut book = umya_spreadsheet::new_file();
+    let sheet = book.get_sheet_by_name_mut("Sheet1").unwrap();
+    sheet.get_cell_mut("A1").set_value_number(42);
+
+    let mut formula = umya_spreadsheet::Formula::default();
+    formula.set_string_value("$A1<5");
+    let mut rule = umya_spreadsheet::ConditionalFormattingRule::default();
+    rule.set_type(umya_spreadsheet::ConditionalFormatValues::Expression);
+    rule.set_formula(formula);
+    let mut formatting = umya_spreadsheet::ConditionalFormatting::default();
+    formatting
+        .get_sequence_of_references_mut()
+        .set_sqref("A1:A3");
+    formatting.add_conditional_collection(rule);
+    sheet.add_conditional_formatting_collection(formatting);
+    let defined_name = "IF(Sheet1!$A$1<5,\"R&D\",\"Ops\")";
+    sheet.add_defined_name("Threshold", defined_name).unwrap();
+
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    umya_spreadsheet::writer::xlsx::write_writer(&book, &mut buffer).unwrap();
+
+    // The reader keeps only defined names that resolve to a sheet range, so read
+    // this one straight from the workbook part.
+    let mut workbook_xml = String::new();
+    std::io::Read::read_to_string(
+        &mut zip::ZipArchive::new(&mut buffer)
+            .unwrap()
+            .by_name("xl/workbook.xml")
+            .unwrap(),
+        &mut workbook_xml,
+    )
+    .unwrap();
+    let mut reader = quick_xml::Reader::from_str(&workbook_xml);
+    let mut in_defined_name = false;
+    let mut defined_names = Vec::new();
+    loop {
+        match reader.read_event().unwrap() {
+            quick_xml::events::Event::Start(e) => {
+                in_defined_name = e.name().into_inner() == b"definedName"
+            }
+            quick_xml::events::Event::Text(e) if in_defined_name => {
+                defined_names.push(e.unescape().unwrap().into_owned())
+            }
+            quick_xml::events::Event::End(_) => in_defined_name = false,
+            quick_xml::events::Event::Eof => break,
+            _ => (),
+        }
+    }
+    assert_eq!(defined_names, [defined_name]);
+
+    buffer.set_position(0);
+    let book = umya_spreadsheet::reader::xlsx::read_reader(buffer, true).unwrap();
+    let sheet = book.get_sheet_by_name("Sheet1").unwrap();
+    assert_eq!(sheet.get_cell("A1").unwrap().get_value(), "42");
+    let rule = &sheet.get_conditional_formatting_collection()[0].get_conditional_collection()[0];
+    assert_eq!(
+        rule.get_formula().as_ref().unwrap().get_address_str(),
+        "$A1<5"
+    );
+}
